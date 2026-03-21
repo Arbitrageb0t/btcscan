@@ -96,7 +96,7 @@ function TxModal({ address, tx, token, onSave, onClose }) {
         date: new Date(form.date).toISOString(),
       }
       if (isEdit) {
-        await apiFetch(`/api/admin/txs/${tx.id}`, { method: 'PUT', body: JSON.stringify(payload) }, token)
+        await apiFetch(`/api/admin/txs/${tx._id}`, { method: 'PUT', body: JSON.stringify(payload) }, token)
       } else {
         await apiFetch(`/api/admin/addresses/${address}/txs`, { method: 'POST', body: JSON.stringify(payload) }, token)
       }
@@ -360,7 +360,7 @@ function AddressDetail({ address, token, onBack }) {
             </div>
           )}
           {data.transactions?.map(tx => (
-            <div key={tx.id} className="bg-white rounded-xl border border-gray-200 p-3">
+            <div key={tx._id} className="bg-white rounded-xl border border-gray-200 p-3">
               <div className="flex items-start justify-between gap-2">
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2 mb-1">
@@ -386,7 +386,7 @@ function AddressDetail({ address, token, onBack }) {
                   <div className="flex gap-1 mt-1 justify-end">
                     <button onClick={() => setTxModal(tx)}
                       className="text-xs text-blue-400 hover:text-blue-600 px-1.5 py-0.5 rounded hover:bg-blue-50">edit</button>
-                    <button onClick={() => setDelConfirm(tx.id)}
+                    <button onClick={() => setDelConfirm(tx._id)}
                       className="text-xs text-red-400 hover:text-red-600 px-1.5 py-0.5 rounded hover:bg-red-50">del</button>
                   </div>
                 </div>
@@ -409,7 +409,7 @@ function AddressDetail({ address, token, onBack }) {
       {delConfirm === 'address' && (
         <ConfirmModal msg="Delete this address and ALL its transactions?" onConfirm={deleteAddress} onClose={() => setDelConfirm(null)} />
       )}
-      {typeof delConfirm === 'number' && (
+      {delConfirm && delConfirm !== 'address' && (
         <ConfirmModal msg="Delete this transaction?" onConfirm={() => { deleteTx(delConfirm); setDelConfirm(null) }} onClose={() => setDelConfirm(null)} />
       )}
     </div>

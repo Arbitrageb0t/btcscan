@@ -2,25 +2,20 @@ import 'dotenv/config'
 import express from 'express'
 import cors from 'cors'
 import jwt from 'jsonwebtoken'
-import { readFileSync, writeFileSync, existsSync } from 'fs'
-import { fileURLToPath } from 'url'
-import { dirname, join } from 'path'
+import { MongoClient, ObjectId } from 'mongodb'
 
-const __dirname = dirname(fileURLToPath(import.meta.url))
 const app = express()
 const PORT = process.env.PORT || 3001
 const JWT_SECRET = process.env.JWT_SECRET || 'btcscan-secret-2024'
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'admin123'
-const DB_FILE = process.env.DB_FILE || join(__dirname, 'db.json')
+const MONGODB_URI = process.env.MONGODB_URI
 
-// ── Pure JSON database ───────────────────────────────────────────────
-function readDb() {
-  if (!existsSync(DB_FILE)) return { addresses: {}, txs: {}, nextTxId: 1 }
-  try { return JSON.parse(readFileSync(DB_FILE, 'utf8')) }
-  catch { return { addresses: {}, txs: {}, nextTxId: 1 } }
-}
-function writeDb(data) {
-  writeFileSync(DB_FILE, JSON.stringify(data, null, 2))
+let db
+async function connectDb() {
+  const client = new MongoClient(MONGODB_URI)
+  await client.connect()
+  db = client.db('btcscan')
+  console.log('✅ Connected to MongoDB')
 }
 
 app.use(cors())
@@ -42,116 +37,100 @@ app.post('/api/auth/login', (req, res) => {
 })
 
 // ── Public: lookup address ───────────────────────────────────────────
-app.get('/api/address/:address', (req, res) => {
-  const db = readDb()
-  const addr = db.addresses[req.params.address]
+app.get('/api/address/:address', async (req, res) => {
+  const addr = await db.collection('addresses').findOne({ address: req.params.address })
   if (!addr) return res.status(404).json({ error: 'Not found' })
-  const txs = Object.values(db.txs)
-    .filter(t => t.address === req.params.address)
-    .sort((a, b) => new Date(b.date) - new Date(a.date))
+  const txs = await db.collection('txs').find({ address: req.params.address }).sort({ date: -1 }).toArray()
   res.json({ ...addr, transactions: txs })
 })
 
 // ── Public: lookup transaction ───────────────────────────────────────
-app.get('/api/tx/:txid', (req, res) => {
-  const db = readDb()
-  const tx = Object.values(db.txs).find(t => t.txid === req.params.txid)
+app.get('/api/tx/:txid', async (req, res) => {
+  const tx = await db.collection('txs').findOne({ txid: req.params.txid })
   if (!tx) return res.status(404).json({ error: 'Not found' })
   res.json(tx)
 })
 
 // ── Admin: list addresses ────────────────────────────────────────────
-app.get('/api/admin/addresses', requireAuth, (req, res) => {
-  const db = readDb()
-  const result = Object.values(db.addresses).map(addr => ({
+app.get('/api/admin/addresses', requireAuth, async (req, res) => {
+  const addresses = await db.collection('addresses').find().sort({ updated_at: -1 }).toArray()
+  const result = await Promise.all(addresses.map(async addr => ({
     ...addr,
-    tx_count: Object.values(db.txs).filter(t => t.address === addr.address).length
-  })).sort((a, b) => new Date(b.updated_at) - new Date(a.updated_at))
+    tx_count: await db.collection('txs').countDocuments({ address: addr.address })
+  })))
   res.json(result)
 })
 
 // ── Admin: get single address ────────────────────────────────────────
-app.get('/api/admin/addresses/:address', requireAuth, (req, res) => {
-  const db = readDb()
-  const addr = db.addresses[req.params.address]
+app.get('/api/admin/addresses/:address', requireAuth, async (req, res) => {
+  const addr = await db.collection('addresses').findOne({ address: req.params.address })
   if (!addr) return res.status(404).json({ error: 'Not found' })
-  const txs = Object.values(db.txs)
-    .filter(t => t.address === req.params.address)
-    .sort((a, b) => new Date(b.date) - new Date(a.date))
+  const txs = await db.collection('txs').find({ address: req.params.address }).sort({ date: -1 }).toArray()
   res.json({ ...addr, transactions: txs })
 })
 
 // ── Admin: create/update address ─────────────────────────────────────
-app.post('/api/admin/addresses', requireAuth, (req, res) => {
+app.post('/api/admin/addresses', requireAuth, async (req, res) => {
   const { address, label, balance, total_received, total_sent, note } = req.body
   if (!address) return res.status(400).json({ error: 'address required' })
-  const db = readDb()
-  const existing = db.addresses[address]
-  db.addresses[address] = {
-    address, label: label || '', balance: balance || 0,
-    total_received: total_received || 0, total_sent: total_sent || 0,
-    note: note || '',
-    created_at: existing?.created_at || new Date().toISOString(),
-    updated_at: new Date().toISOString()
-  }
-  writeDb(db)
+  const now = new Date().toISOString()
+  const existing = await db.collection('addresses').findOne({ address })
+  await db.collection('addresses').updateOne(
+    { address },
+    { $set: { address, label: label || '', balance: balance || 0, total_received: total_received || 0, total_sent: total_sent || 0, note: note || '', updated_at: now },
+      $setOnInsert: { created_at: now } },
+    { upsert: true }
+  )
   res.json({ ok: true })
 })
 
 // ── Admin: delete address ────────────────────────────────────────────
-app.delete('/api/admin/addresses/:address', requireAuth, (req, res) => {
-  const db = readDb()
-  delete db.addresses[req.params.address]
-  // Delete all txs for this address
-  Object.keys(db.txs).forEach(id => {
-    if (db.txs[id].address === req.params.address) delete db.txs[id]
-  })
-  writeDb(db)
+app.delete('/api/admin/addresses/:address', requireAuth, async (req, res) => {
+  await db.collection('addresses').deleteOne({ address: req.params.address })
+  await db.collection('txs').deleteMany({ address: req.params.address })
   res.json({ ok: true })
 })
 
 // ── Admin: add transaction ───────────────────────────────────────────
-app.post('/api/admin/addresses/:address/txs', requireAuth, (req, res) => {
+app.post('/api/admin/addresses/:address/txs', requireAuth, async (req, res) => {
   const { address } = req.params
   const { txid, type, amount, fee, block_height, confirmed, date, note } = req.body
   if (!txid) return res.status(400).json({ error: 'txid required' })
-  const db = readDb()
-  const id = db.nextTxId++
-  db.txs[id] = {
-    id, address, txid, type: type || 'received',
+  const now = new Date().toISOString()
+  const result = await db.collection('txs').insertOne({
+    address, txid, type: type || 'received',
     amount: amount || 0, fee: fee || 0,
     block_height: block_height || null,
     confirmed: confirmed ?? 1,
-    date: date || new Date().toISOString(),
+    date: date || now,
     note: note || '',
-    created_at: new Date().toISOString()
-  }
-  writeDb(db)
-  res.json({ ok: true })
+    created_at: now
+  })
+  res.json({ ok: true, id: result.insertedId })
 })
 
 // ── Admin: update transaction ────────────────────────────────────────
-app.put('/api/admin/txs/:id', requireAuth, (req, res) => {
-  const db = readDb()
-  const id = req.params.id
-  if (!db.txs[id]) return res.status(404).json({ error: 'Not found' })
-  db.txs[id] = { ...db.txs[id], ...req.body }
-  writeDb(db)
+app.put('/api/admin/txs/:id', requireAuth, async (req, res) => {
+  const tx = await db.collection('txs').findOne({ _id: new ObjectId(req.params.id) })
+  if (!tx) return res.status(404).json({ error: 'Not found' })
+  await db.collection('txs').updateOne({ _id: new ObjectId(req.params.id) }, { $set: req.body })
   res.json({ ok: true })
 })
 
 // ── Admin: delete transaction ────────────────────────────────────────
-app.delete('/api/admin/txs/:id', requireAuth, (req, res) => {
-  const db = readDb()
-  delete db.txs[req.params.id]
-  writeDb(db)
+app.delete('/api/admin/txs/:id', requireAuth, async (req, res) => {
+  await db.collection('txs').deleteOne({ _id: new ObjectId(req.params.id) })
   res.json({ ok: true })
 })
 
 // Health check
 app.get('/api/health', (req, res) => res.json({ ok: true }))
 
-app.listen(PORT, () => {
-  console.log(`✅ BtcScan API → http://localhost:${PORT}`)
-  console.log(`   Admin password: ${ADMIN_PASSWORD}`)
+connectDb().then(() => {
+  app.listen(PORT, () => {
+    console.log(`✅ BtcScan API → http://localhost:${PORT}`)
+  })
+}).catch(err => {
+  console.error('MongoDB connection failed:', err)
+  process.exit(1)
 })
