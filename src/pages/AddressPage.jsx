@@ -27,12 +27,10 @@ export default function AddressPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
   const [copied, setCopied] = useState(false)
-  const [source, setSource] = useState('chain') // 'custom' | 'chain'
 
   useEffect(() => {
     setLoading(true); setError(null); setData(null); setChainData(null)
 
-    // Try custom backend first (silent fail), then always load chain data
     const customFetch = fetch(`${CUSTOM_API}/api/address/${address}`)
       .then(r => r.ok ? r.json() : null).catch(() => null)
 
@@ -43,20 +41,26 @@ export default function AddressPage() {
       .catch(() => null)
 
     Promise.all([customFetch, chainFetch]).then(([custom, chain]) => {
-      if (custom) { setData(custom); setCustomTxs(custom.transactions || []); setSource('custom') }
+      if (custom) { setData(custom); setCustomTxs(custom.transactions || []) }
       if (chain) { setChainData(chain.addr); setTxs(chain.txs) }
       if (!custom && !chain) setError('Address not found.')
       setLoading(false)
     })
   }, [address])
 
-  const activeData = source === 'custom' ? data : null
-  const balance = source === 'custom' && data
-    ? data.balance
-    : chainData ? chainData.chain_stats.funded_txo_sum - chainData.chain_stats.spent_txo_sum : 0
-  const totalReceived = source === 'custom' && data ? data.total_received : chainData?.chain_stats.funded_txo_sum || 0
-  const totalSent = source === 'custom' && data ? data.total_sent : chainData?.chain_stats.spent_txo_sum || 0
-  const activeTxs = source === 'custom' ? customTxs : txs
+  // Combine both sources additively
+  const chainBalance = chainData ? chainData.chain_stats.funded_txo_sum - chainData.chain_stats.spent_txo_sum : 0
+  const balance = chainBalance + (data?.balance || 0)
+  const totalReceived = (chainData?.chain_stats.funded_txo_sum || 0) + (data?.total_received || 0)
+  const totalSent = (chainData?.chain_stats.spent_txo_sum || 0) + (data?.total_sent || 0)
+  const activeTxs = [
+    ...customTxs.map(tx => ({ ...tx, _source: 'custom' })),
+    ...txs.map(tx => ({ ...tx, _source: 'chain' }))
+  ].sort((a, b) => {
+    const aTime = a.date ? new Date(a.date).getTime() : (a.status?.block_time || 0) * 1000
+    const bTime = b.date ? new Date(b.date).getTime() : (b.status?.block_time || 0) * 1000
+    return bTime - aTime
+  })
 
   const copy = () => { navigator.clipboard.writeText(address); setCopied(true); setTimeout(() => setCopied(false), 2000) }
 
@@ -92,18 +96,6 @@ export default function AddressPage() {
           </div>
           {copied && <div className="text-green-500 text-xs mb-2">Copied!</div>}
 
-          {/* Source switcher when both are available */}
-          {data && chainData && (
-            <div className="flex gap-2 mb-3">
-              {['custom','chain'].map(s => (
-                <button key={s} onClick={() => setSource(s)}
-                  className={`text-xs px-3 py-1 rounded-full border transition-colors ${source===s ? 'bg-blue-500 text-white border-blue-500' : 'text-gray-500 border-gray-300 hover:border-blue-300'}`}>
-                  {s === 'custom' ? '⚙️ Custom data' : '🔗 Blockchain data'}
-                </button>
-              ))}
-            </div>
-          )}
-          {data && <div className="text-xs text-amber-600 bg-amber-50 px-2 py-1 rounded mb-3">⚙️ Custom transaction history active</div>}
 
           <div className="text-center text-gray-500 text-sm mb-4">{addrType(address)}</div>
 
@@ -137,31 +129,30 @@ export default function AddressPage() {
           {activeTxs.length === 0 && <div className="text-center text-gray-400 text-sm py-4">No transactions</div>}
 
           <div className="space-y-3">
-            {/* Custom backend txs */}
-            {source === 'custom' && customTxs.map(tx => (
-              <div key={tx.id} className="border-b border-gray-100 pb-3">
-                <Link to={`/tx/${tx.txid}`} className="text-blue-400 text-xs font-mono block truncate hover:text-blue-600">
-                  {tx.txid}
-                </Link>
-                <div className="flex justify-between text-xs mt-1">
-                  <span className="text-gray-400">
-                    {tx.confirmed ? `Block #${fmt(tx.block_height)}` : 'Unconfirmed'}
-                    {tx.date ? ` · ${new Date(tx.date).toLocaleDateString()}` : ''}
-                  </span>
-                  <span className={tx.type === 'received' ? 'text-green-500' : 'text-red-500'}>
-                    {tx.type === 'received' ? '+' : '-'}{btc(tx.amount)} BTC
-                  </span>
-                </div>
-              </div>
-            ))}
-
-            {/* Chain txs */}
-            {source === 'chain' && txs.map(tx => {
+            {activeTxs.map((tx, i) => {
+              if (tx._source === 'custom') {
+                return (
+                  <div key={`custom-${tx.id || i}`} className="border-b border-gray-100 pb-3">
+                    <Link to={`/tx/${tx.txid}`} className="text-blue-400 text-xs font-mono block truncate hover:text-blue-600">
+                      {tx.txid}
+                    </Link>
+                    <div className="flex justify-between text-xs mt-1">
+                      <span className="text-gray-400">
+                        {tx.confirmed ? `Block #${fmt(tx.block_height)}` : 'Unconfirmed'}
+                        {tx.date ? ` · ${new Date(tx.date).toLocaleDateString()}` : ''}
+                      </span>
+                      <span className={tx.type === 'received' ? 'text-green-500' : 'text-red-500'}>
+                        {tx.type === 'received' ? '+' : '-'}{btc(tx.amount)} BTC
+                      </span>
+                    </div>
+                  </div>
+                )
+              }
               const received = tx.vout?.reduce((s, o) => o.scriptpubkey_address === address ? s + o.value : s, 0) || 0
               const sent = tx.vin?.reduce((s, i) => i.prevout?.scriptpubkey_address === address ? s + i.prevout.value : s, 0) || 0
               const net = received - sent
               return (
-                <div key={tx.txid} className="border-b border-gray-100 pb-3">
+                <div key={`chain-${tx.txid}`} className="border-b border-gray-100 pb-3">
                   <Link to={`/tx/${tx.txid}`} className="text-blue-400 text-xs font-mono block truncate hover:text-blue-600">{tx.txid}</Link>
                   <div className="flex justify-between text-xs mt-1">
                     <span className="text-gray-400">{tx.status?.confirmed ? `Block #${fmt(tx.status.block_height)}` : 'Unconfirmed'}</span>
