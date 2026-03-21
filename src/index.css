@@ -1,0 +1,86 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  background: #ffffff;
+  color: #111827;
+  -webkit-font-smoothing: antialiased;
+}
+
+@layer components {
+  .section-header {
+    @apply bg-gray-100 px-4 py-2 text-sm font-semibold text-gray-600 uppercase tracking-wide;
+  }
+
+  .tag-segwit {
+    @apply text-xs px-1.5 py-0.5 rounded font-medium;
+    background: #7B3FE4;
+    color: white;
+  }
+
+  .tag-rbf {
+    @apply text-xs px-1.5 py-0.5 rounded font-medium;
+    background: #6b7280;
+    color: white;
+  }
+
+  .tag-doublespend {
+    @apply text-xs px-1.5 py-0.5 rounded font-medium;
+    background: #ef4444;
+    color: white;
+  }
+
+  .link-blue {
+    @apply text-blue-400 hover:text-blue-300 cursor-pointer;
+  }
+}
+
+/* Scrollbar */
+::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+::-webkit-scrollbar-track {
+  background: #f1f1f1;
+}
+::-webkit-scrollbar-thumb {
+  background: #888;
+  border-radius: 2px;
+}
+
+/* Number format with spaces */
+.num-spaced {
+  letter-spacing: 0.05em;
+}
+
+/* Sticky search transition */
+.sticky-search {
+  transition: transform 0.3s ease, opacity 0.3s ease;
+}
+
+/* Chart container */
+.chart-container {
+  position: relative;
+}
+
+/* Pulse animation for live indicator */
+@keyframes pulse-dot {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.3; }
+}
+.live-dot {
+  animation: pulse-dot 1.5s infinite;
+}
+
+/* Candlestick chart custom */
+canvas {
+  max-width: 100%;
+}
