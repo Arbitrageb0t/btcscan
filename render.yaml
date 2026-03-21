@@ -4,12 +4,9 @@ services:
     env: node
     region: oregon
     plan: free
-    buildCommand: npm install --omit=dev
-    startCommand: node server/index.js
-    disk:
-      name: btcscan-data
-      mountPath: /data
-      sizeGB: 1
+    rootDir: server
+    buildCommand: npm install
+    startCommand: node index.js
     envVars:
       - key: NODE_ENV
         value: production
@@ -17,5 +14,3 @@ services:
         generateValue: true
       - key: ADMIN_PASSWORD
         value: admin123
-      - key: DB_FILE
-        value: /data/db.json
