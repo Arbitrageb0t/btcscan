@@ -52,6 +52,14 @@ app.get('/api/address/:address', (req, res) => {
   res.json({ ...addr, transactions: txs })
 })
 
+// ── Public: lookup transaction ───────────────────────────────────────
+app.get('/api/tx/:txid', (req, res) => {
+  const db = readDb()
+  const tx = Object.values(db.txs).find(t => t.txid === req.params.txid)
+  if (!tx) return res.status(404).json({ error: 'Not found' })
+  res.json(tx)
+})
+
 // ── Admin: list addresses ────────────────────────────────────────────
 app.get('/api/admin/addresses', requireAuth, (req, res) => {
   const db = readDb()

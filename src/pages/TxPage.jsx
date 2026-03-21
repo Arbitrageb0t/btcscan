@@ -3,6 +3,8 @@ import { useParams, Link, useNavigate } from 'react-router-dom'
 import axios from 'axios'
 import SearchBar from '../components/SearchBar'
 
+const CUSTOM_API = import.meta.env.VITE_API_URL || 'http://localhost:3001'
+
 function fmt(n) {
   if (n == null) return '—'
   return n.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ')
@@ -13,18 +15,24 @@ export default function TxPage() {
   const { txid } = useParams()
   const navigate = useNavigate()
   const [tx, setTx] = useState(null)
+  const [customTx, setCustomTx] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
 
   useEffect(() => {
-    setLoading(true); setError(null); setTx(null)
+    setLoading(true); setError(null); setTx(null); setCustomTx(null)
     axios.get(`https://mempool.space/api/tx/${txid}`, { timeout: 12000 })
       .then(r => { setTx(r.data); setLoading(false) })
       .catch(() => {
-        // Could be a block hash — try block lookup
+        // Try block hash redirect
         axios.get(`https://mempool.space/api/block/${txid}`, { timeout: 8000 })
           .then(() => navigate(`/block/${txid}`, { replace: true }))
-          .catch(() => { setError('Transaction not found.'); setLoading(false) })
+          .catch(() => {
+            // Try custom backend
+            axios.get(`${CUSTOM_API}/api/tx/${txid}`, { timeout: 8000 })
+              .then(r => { setCustomTx(r.data); setLoading(false) })
+              .catch(() => { setError('Transaction not found.'); setLoading(false) })
+          })
       })
   }, [txid])
 
@@ -48,6 +56,39 @@ export default function TxPage() {
       <div className="px-4 py-4">
         {loading && <div className="text-center py-16 text-gray-400">Loading...</div>}
         {error && <div className="text-red-500 py-8 text-center">{error}</div>}
+
+        {customTx && <>
+          <div className="text-blue-400 text-xs break-all mb-3 font-mono">{customTx.txid}</div>
+
+          <div className="space-y-2 text-sm mb-6">
+            {[
+              ['Status', customTx.confirmed ? `Confirmed${customTx.block_height ? ` — Block #${fmt(customTx.block_height)}` : ''}` : 'Unconfirmed'],
+              ['Type', customTx.type === 'received' ? 'Received' : 'Sent'],
+              ['Amount', `${btc(customTx.amount)} BTC`],
+              ['Fee', customTx.fee ? `${fmt(customTx.fee)} sat` : '—'],
+              ['Date', customTx.date ? new Date(customTx.date).toLocaleString() : '—'],
+              ['Address', customTx.address],
+              ...(customTx.note ? [['Note', customTx.note]] : []),
+            ].map(([label, val]) => (
+              <div key={label} className="flex justify-between gap-4 border-b border-gray-100 pb-2">
+                <span className="text-gray-500 flex-shrink-0">{label}</span>
+                <span className="text-gray-800 text-right text-xs break-all">{val}</span>
+              </div>
+            ))}
+          </div>
+
+          <div className="space-y-2">
+            <div className="bg-gray-50 border border-gray-100 rounded p-3 text-xs">
+              <div className="text-gray-400 mb-1">{customTx.type === 'received' ? 'To' : 'From'}</div>
+              <Link to={`/address/${customTx.address}`} className="text-blue-400 break-all hover:text-blue-600">
+                {customTx.address}
+              </Link>
+              <div className={`mt-1 font-medium ${customTx.type === 'received' ? 'text-green-500' : 'text-red-500'}`}>
+                {customTx.type === 'received' ? '+' : '-'}{btc(customTx.amount)} BTC
+              </div>
+            </div>
+          </div>
+        </>}
 
         {tx && <>
           <div className="text-blue-400 text-xs break-all mb-3 font-mono">{tx.txid}</div>
