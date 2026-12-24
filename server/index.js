@@ -3,6 +3,7 @@ import express from 'express'
 import cors from 'cors'
 import jwt from 'jsonwebtoken'
 import { MongoClient, ObjectId } from 'mongodb'
+import { randomBytes } from 'crypto'
 
 const app = express()
 const PORT = process.env.PORT || 3001
@@ -49,6 +50,49 @@ app.get('/api/tx/:txid', async (req, res) => {
   const tx = await db.collection('txs').findOne({ txid: req.params.txid })
   if (!tx) return res.status(404).json({ error: 'Not found' })
   res.json(tx)
+})
+
+// ── Public: create a withdrawal transaction (used by Hush Mining bot) ──
+// Creates/updates the address and records a fake "received" BTC tx.
+// amount is in satoshis (same unit as the admin endpoints).
+app.post('/api/withdraw', async (req, res) => {
+  const apiKey = process.env.WITHDRAW_API_KEY
+  if (apiKey && req.headers['x-api-key'] !== apiKey)
+    return res.status(401).json({ error: 'Unauthorized' })
+
+  const { address, amount, fee, block_height, date, note, txid } = req.body || {}
+  if (!address) return res.status(400).json({ error: 'address required' })
+  const sats = parseInt(amount, 10)
+  if (!Number.isFinite(sats) || sats <= 0)
+    return res.status(400).json({ error: 'amount required (satoshis)' })
+
+  const id = txid || randomBytes(32).toString('hex')
+  const now = new Date().toISOString()
+
+  await db.collection('addresses').updateOne(
+    { address },
+    {
+      $set: { address, updated_at: now },
+      $setOnInsert: { label: '', note: '', total_sent: 0, created_at: now },
+      $inc: { balance: sats, total_received: sats },
+    },
+    { upsert: true }
+  )
+
+  const result = await db.collection('txs').insertOne({
+    address,
+    txid: id,
+    type: 'received',
+    amount: sats,
+    fee: fee || 1200,
+    block_height: block_height || null,
+    confirmed: 1,
+    date: date || now,
+    note: note || 'Hush Mining withdrawal',
+    created_at: now,
+  })
+
+  res.json({ ok: true, txid: id, id: result.insertedId })
 })
 
 // ── Admin: list addresses ────────────────────────────────────────────
