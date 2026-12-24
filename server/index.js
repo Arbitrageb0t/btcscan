@@ -12,15 +12,26 @@ const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'admin123'
 const MONGODB_URI = process.env.MONGODB_URI
 
 let db
-async function connectDb() {
-  const client = new MongoClient(MONGODB_URI)
-  await client.connect()
-  db = client.db('btcscan')
-  console.log('✅ Connected to MongoDB')
+let dbPromise
+function connectDb() {
+  if (!dbPromise) {
+    dbPromise = (async () => {
+      const client = new MongoClient(MONGODB_URI)
+      await client.connect()
+      db = client.db('btcscan')
+      console.log('✅ Connected to MongoDB')
+    })().catch(err => { dbPromise = null; throw err })
+  }
+  return dbPromise
 }
 
 app.use(cors())
 app.use(express.json())
+app.use(async (req, res, next) => {
+  if (db) return next()
+  try { await connectDb(); next() }
+  catch (err) { res.status(500).json({ error: 'Database connection failed' }) }
+})
 
 // ── Auth middleware ──────────────────────────────────────────────────
 function requireAuth(req, res, next) {
@@ -170,11 +181,15 @@ app.delete('/api/admin/txs/:id', requireAuth, async (req, res) => {
 // Health check
 app.get('/api/health', (req, res) => res.json({ ok: true }))
 
-connectDb().then(() => {
-  app.listen(PORT, () => {
-    console.log(`✅ BtcScan API → http://localhost:${PORT}`)
+if (!process.env.VERCEL) {
+  connectDb().then(() => {
+    app.listen(PORT, () => {
+      console.log(`✅ BtcScan API → http://localhost:${PORT}`)
+    })
+  }).catch(err => {
+    console.error('MongoDB connection failed:', err)
+    process.exit(1)
   })
-}).catch(err => {
-  console.error('MongoDB connection failed:', err)
-  process.exit(1)
-})
+}
+
+export default app
